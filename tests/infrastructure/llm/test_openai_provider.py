@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import sys
 import types
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from job_ftch.application.llm_quota import LLMQuotaExhaustedError
+
+if TYPE_CHECKING:
+    from job_ftch.config import LLMReasoningEffort
 
 # ---------------------------------------------------------------------------
 # Stubs: we don't want to actually hit OpenAI / instructor. The
@@ -42,6 +45,7 @@ def _install_instructor_and_openai(monkeypatch: pytest.MonkeyPatch) -> None:
         TOOLS="tools",
         TOOLS_STRICT="tools_strict",
         JSON="json",
+        JSON_SCHEMA="json_schema",
     )
     monkeypatch.setitem(sys.modules, "instructor", instructor_mod)
 
@@ -55,7 +59,12 @@ class _QuotaError(RuntimeError):
     body = {"code": "insufficient_quota"}
 
 
-def _build_provider(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, MagicMock, MagicMock]:
+def _build_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    model: str = "gpt-4.1-mini",
+    reasoning_effort: LLMReasoningEffort | None = None,
+) -> tuple[Any, MagicMock, MagicMock]:
     """Instantiate OpenAIInstructorLLMProvider with mocked deps.
 
     Returns ``(provider, instructor_client, raw_client)`` so the
@@ -91,12 +100,40 @@ def _build_provider(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, MagicMock, Ma
 
     provider = openai_provider.OpenAIInstructorLLMProvider(
         api_key="sk-test",  # pragma: allowlist secret
-        model="gpt-4.1-mini",
+        model=model,
         base_url=None,
         timeout_seconds=30.0,
         max_retries=1,
+        reasoning_effort=reasoning_effort,
     )
     return provider, instructor_client, raw_client
+
+
+@pytest.mark.anyio
+async def test_luna_low_uses_json_schema_and_compatible_request_parameters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, structured, raw = _build_provider(
+        monkeypatch, model="gpt-6-luna", reasoning_effort="low"
+    )
+    from job_ftch.infrastructure.llm import openai_provider
+
+    assert openai_provider.instructor.from_provider.call_args.kwargs["mode"] == (
+        openai_provider.instructor.Mode.JSON_SCHEMA
+    )
+    await provider.extract("Vacancy text", dict)
+    await provider.generate_text("system", "user")
+    assert (await provider.preflight()).available
+    calls = [
+        structured.create_with_completion.call_args,
+        *raw.chat.completions.create.call_args_list,
+    ]
+    for call in calls:
+        assert call.kwargs["model"] == "gpt-6-luna"
+        assert call.kwargs["reasoning_effort"] == "low"
+        assert call.kwargs["max_completion_tokens"] > 0
+        assert "temperature" not in call.kwargs
+        assert "max_tokens" not in call.kwargs
 
 
 # ---------------------------------------------------------------------------

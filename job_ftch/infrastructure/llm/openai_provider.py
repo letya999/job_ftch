@@ -30,6 +30,8 @@ import structlog
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionMessageParam
 
+    from job_ftch.config import LLMReasoningEffort
+
 try:
     import instructor
 
@@ -150,7 +152,7 @@ _STRUCTURED_TEMPERATURE = 0.0
 
 def _completion_token_limit_kwargs(model: str, limit: int) -> dict[str, Any]:
     """OpenAI reasoning-era models reject legacy ``max_tokens``."""
-    if model.startswith(("gpt-5", "o3", "o4")):
+    if model.startswith(("gpt-5", "gpt-6", "o3", "o4")):
         return {"max_completion_tokens": limit}
     return {"max_tokens": limit}
 
@@ -166,6 +168,7 @@ class OpenAIInstructorLLMProvider:
         max_retries: int,
         preflight_timeout_seconds: float | None = None,
         structured_mode: str = "tools",
+        reasoning_effort: LLMReasoningEffort | None = None,
         http_client: Any = None,
         cliproxy_protection: bool = False,
     ) -> None:
@@ -176,6 +179,7 @@ class OpenAIInstructorLLMProvider:
         if not _OPENAI_AVAILABLE:
             raise ImportError("openai is required. Install with: pip install 'job_ftch[openai]'")
         self._model = model
+        self._reasoning_effort = reasoning_effort
         self.model_id = model
         self.provider_id = "openai"
         self._max_retries = max_retries
@@ -197,9 +201,13 @@ class OpenAIInstructorLLMProvider:
         # Some gateways return JSON content instead of tool calls for real
         # prompts; the named profile selects the parsing mode.
         client_kwargs = {"http_client": http_client} if http_client is not None else {}
+        mode = instructor.Mode.JSON if structured_mode == "json" else instructor.Mode.TOOLS
+        if reasoning_effort == "low":
+            # Chat Completions reasoning requires JSON Schema instead of tool calls.
+            mode = instructor.Mode.JSON_SCHEMA
         self._client = instructor.from_provider(
             f"openai/{model}",
-            mode=instructor.Mode.JSON if structured_mode == "json" else instructor.Mode.TOOLS,
+            mode=mode,
             async_client=True,
             api_key=api_key,
             base_url=base_url,
@@ -226,6 +234,14 @@ class OpenAIInstructorLLMProvider:
     def last_error(self) -> str:
         return self._last_llm_error
 
+    def _request_kwargs(self, limit: int, *, temperature: float | None = None) -> dict[str, Any]:
+        kwargs = _completion_token_limit_kwargs(self._model, limit)
+        if self._reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self._reasoning_effort
+        if temperature is not None and self._reasoning_effort != "low":
+            kwargs["temperature"] = temperature
+        return kwargs
+
     async def preflight(self) -> LLMPreflightResult:
         """Check connectivity and quota with one deliberately tiny request."""
         started = monotonic()
@@ -235,7 +251,7 @@ class OpenAIInstructorLLMProvider:
                     model=self._model,
                     messages=[{"role": "user", "content": "Reply with OK."}],
                     extra_headers={"x-job-ftch-operation": "preflight"},
-                    **_completion_token_limit_kwargs(self._model, 8),
+                    **self._request_kwargs(64 if self._reasoning_effort == "low" else 8),
                 )
         except Exception as exc:
             if pending := deferred_from_error(exc):
@@ -338,7 +354,7 @@ class OpenAIInstructorLLMProvider:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
         ]
-        request_kwargs: dict[str, Any] = _completion_token_limit_kwargs(self._model, max_tokens)
+        request_kwargs = self._request_kwargs(max_tokens, temperature=_STRUCTURED_TEMPERATURE)
         if timeout_seconds is not None:
             request_kwargs["timeout"] = timeout_seconds
         async with llm_deadline(operation_timeout, self):
@@ -351,7 +367,6 @@ class OpenAIInstructorLLMProvider:
                         model=self._model,
                         response_model=schema,
                         max_retries=instructor_retries,
-                        temperature=_STRUCTURED_TEMPERATURE,
                         messages=messages,
                         **request_kwargs,
                     )
@@ -444,8 +459,7 @@ class OpenAIInstructorLLMProvider:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                    temperature=temperature,
-                    **_completion_token_limit_kwargs(self._model, _GENERATE_MAX_TOKENS),
+                    **self._request_kwargs(_GENERATE_MAX_TOKENS, temperature=temperature),
                 )
         except Exception as exc:
             if pending := deferred_from_error(exc):
@@ -528,6 +542,7 @@ def _build_openai_llm(settings: Settings) -> OpenAIInstructorLLMProvider:
         preflight_timeout_seconds=settings.llm_preflight_timeout_seconds,
         http_client=http_client,
         structured_mode=settings.llm_structured_mode,
+        reasoning_effort=settings.llm_reasoning_effort,
         cliproxy_protection=bool(
             settings.llm_queue_profile
             and settings.llm_provider_profiles[settings.llm_queue_profile].cliproxy_dispatch

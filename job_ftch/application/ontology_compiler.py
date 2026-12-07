@@ -334,6 +334,7 @@ class LLMCompiledTerm(BaseModel):
             payload.get("source_section"), _SOURCE_SECTION_ALIASES, "unknown"
         )
         payload["canonical"] = str(payload.get("canonical") or "").strip()
+        payload["reject_reason"] = str(payload.get("reject_reason") or "").strip()
         payload["aliases"] = list(_str_tuple(payload.get("aliases")))
         payload["evidence_shot_ids"] = list(_str_tuple(payload.get("evidence_shot_ids")))
         payload["support_count"] = _nonneg_int(payload.get("support_count", 0))

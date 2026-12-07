@@ -96,6 +96,9 @@ class LLMProviderProfile(BaseModel):
         return self.gateway == "cliproxy" and self.execution == "queued"
 
 
+LLMReasoningEffort = Literal["none", "low"]
+
+
 class LLMProviderBinding(BaseModel):
     """Provider/model selection for one graph operation."""
 
@@ -104,6 +107,7 @@ class LLMProviderBinding(BaseModel):
     provider: str
     model: str
     capability: str = "structured"
+    reasoning_effort: LLMReasoningEffort | None = None
     fallbacks: tuple[tuple[str, str], ...] = ()
 
     @field_validator("fallbacks", mode="before")
@@ -376,6 +380,7 @@ class Settings(BaseSettings):
     openai_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
     openai_max_retries: int = Field(default=2, ge=0, le=10)
     llm_structured_mode: Literal["tools", "json"] = "tools"
+    llm_reasoning_effort: LLMReasoningEffort | None = None
     llm_queue_dsn: SecretStr | None = None
     llm_dispatch_policies: dict[str, LLMDispatchPolicy] = Field(default_factory=dict)
     # Effective named profile set by composition, never inferred from a hostname.

@@ -29,10 +29,10 @@ llm_provider_profiles:
     capabilities: [vision]
 
 llm_bindings:
-  extraction: {provider: openai_main, model: gpt-5.4-nano}
-  relevance: {provider: openai_main, model: gpt-4.1-mini}
-  ontology: {provider: openai_main, model: gpt-4.1-mini}
-  presentation: {provider: openai_main, model: gpt-4.1-mini}
+  extraction: &luna_low {provider: openai_main, model: gpt-6-luna, reasoning_effort: low}
+  relevance: *luna_low
+  ontology: *luna_low
+  presentation: *luna_low
   captcha_image: {provider: openai_main, model: gpt-4.1-mini, capability: vision}
 
 embedding_provider: sentence_transformers

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 from job_ftch.application.llm_quota import LLMPreflightResult, run_llm_preflight, safe_llm_error
 
 if TYPE_CHECKING:
-    from job_ftch.config import LLMProviderProfile, Settings
+    from job_ftch.config import LLMProviderProfile, LLMReasoningEffort, Settings
 
 
 class UnavailableLLMProvider:
@@ -83,6 +83,7 @@ def _profile_settings(
     profile: LLMProviderProfile,
     *,
     model: str,
+    reasoning_effort: LLMReasoningEffort | None = None,
 ) -> Settings:
     credential = settings.openai_api_key
     if profile.credential_ref != "JOB_FTCH_OPENAI_API_KEY":
@@ -105,6 +106,7 @@ def _profile_settings(
             "openai_timeout_seconds": profile.timeout_seconds,
             "openai_max_retries": 0 if profile.execution == "queued" else profile.max_retries,
             "llm_structured_mode": profile.structured_mode,
+            "llm_reasoning_effort": reasoning_effort,
             "llm_queue_profile": next(
                 (
                     name
@@ -144,7 +146,7 @@ def build_llm_bindings(
     """Build only the providers named by the graph/runtime composition root."""
     from job_ftch.application.registry import create_llm
 
-    cache: dict[tuple[str, str], object] = {}
+    cache: dict[tuple[str, str, LLMReasoningEffort | None], object] = {}
     result: dict[str, object] = {}
     binding_names = tuple(settings.llm_bindings) if names is None else names
     for name in binding_names:
@@ -152,10 +154,17 @@ def build_llm_bindings(
         if binding is None:
             raise ValueError(f"Missing LLM binding for graph node: {name}")
         profile = _profile_for(settings, binding.provider)
-        key = (binding.provider, binding.model)
+        key = (binding.provider, binding.model, binding.reasoning_effort)
         if key not in cache:
             try:
-                provider = create_llm(_profile_settings(settings, profile, model=binding.model))
+                provider = create_llm(
+                    _profile_settings(
+                        settings,
+                        profile,
+                        model=binding.model,
+                        reasoning_effort=binding.reasoning_effort,
+                    )
+                )
                 provider_obj = cast("Any", provider)
                 provider_obj.provider_id = binding.provider
                 provider_obj.requested_provider = binding.provider

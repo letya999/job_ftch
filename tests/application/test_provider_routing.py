@@ -36,10 +36,14 @@ def test_production_bot_routes_llm_through_paid_openai() -> None:
     settings = Settings.model_validate(config)
 
     assert settings.llm_preflight_timeout_seconds == 30.0
-    for name in ("extraction", "relevance", "ontology", "presentation", "captcha_image"):
+    for name in ("extraction", "relevance", "ontology", "presentation"):
         binding = settings.llm_bindings[name]
         assert binding.provider == "openai_main"
-        assert binding.model == ("gpt-5.4-nano" if name == "extraction" else "gpt-4.1-mini")
+        assert binding.model == "gpt-6-luna"
+        assert binding.reasoning_effort == "low"
+    vision_binding = settings.llm_bindings["captcha_image"]
+    assert (vision_binding.provider, vision_binding.model) == ("openai_main", "gpt-4.1-mini")
+    assert vision_binding.reasoning_effort is None
     assert settings.llm_provider_profiles["openai_main"].credential_ref == "JOB_FTCH_OPENAI_API_KEY"
     assert "vision" in settings.llm_provider_profiles["openai_main"].capabilities
     profile = settings.llm_provider_profiles["cliproxy_main"]
