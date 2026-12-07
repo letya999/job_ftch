@@ -45,7 +45,6 @@ def _install_instructor_and_openai(monkeypatch: pytest.MonkeyPatch) -> None:
         TOOLS="tools",
         TOOLS_STRICT="tools_strict",
         JSON="json",
-        JSON_SCHEMA="json_schema",
     )
     monkeypatch.setitem(sys.modules, "instructor", instructor_mod)
 
@@ -93,9 +92,10 @@ def _build_provider(
     # whose ``chat.completions.create`` is an AsyncMock.
     raw_client = MagicMock()
     completion = MagicMock()
-    completion.choices = [MagicMock(message=MagicMock(content="hello world"))]
+    completion.choices = [MagicMock(message=MagicMock(content="hello world", parsed={"ok": True}))]
     completion.usage = usage
     raw_client.chat.completions.create = AsyncMock(return_value=completion)
+    raw_client.chat.completions.parse = AsyncMock(return_value=completion)
     openai_provider.AsyncOpenAI = MagicMock(return_value=raw_client)  # type: ignore[assignment]
 
     provider = openai_provider.OpenAIInstructorLLMProvider(
@@ -116,16 +116,14 @@ async def test_luna_low_uses_json_schema_and_compatible_request_parameters(
     provider, structured, raw = _build_provider(
         monkeypatch, model="gpt-6-luna", reasoning_effort="low"
     )
-    from job_ftch.infrastructure.llm import openai_provider
-
-    assert openai_provider.instructor.from_provider.call_args.kwargs["mode"] == (
-        openai_provider.instructor.Mode.JSON_SCHEMA
-    )
-    await provider.extract("Vacancy text", dict)
+    assert await provider.extract("Vacancy text", dict) == {"ok": True}
+    structured.create_with_completion.assert_not_called()
+    schema_call = raw.chat.completions.parse.call_args
+    assert schema_call.kwargs["response_format"] is dict
     await provider.generate_text("system", "user")
     assert (await provider.preflight()).available
     calls = [
-        structured.create_with_completion.call_args,
+        schema_call,
         *raw.chat.completions.create.call_args_list,
     ]
     for call in calls:

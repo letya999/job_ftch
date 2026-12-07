@@ -9,13 +9,8 @@ LLM touchpoints (per ADR-019):
 4. ``generate_text(system, user)`` — free-form text (used by the dynamic
    relevance-prompt builder, which has no schema to constrain to).
 
-The structured methods go through the ``instructor.from_provider`` client,
-which requires a ``response_model`` for every call. The default is TOOLS;
-profiles whose gateway returns structured JSON as message content use JSON.
-``generate_text`` cannot use the same client because it has no schema — it
-would fail with ``AsyncInstructor.create() missing 'response_model'``. We
-therefore hold a second, raw ``AsyncOpenAI`` client alongside the instructor
-client and use it for free-form text. The two share HTTP settings.
+Structured calls use Instructor unless reasoning is enabled, when the OpenAI
+SDK sends a strict JSON Schema. Free-form text also uses the OpenAI SDK.
 """
 
 from __future__ import annotations
@@ -201,20 +196,18 @@ class OpenAIInstructorLLMProvider:
         # Some gateways return JSON content instead of tool calls for real
         # prompts; the named profile selects the parsing mode.
         client_kwargs = {"http_client": http_client} if http_client is not None else {}
-        mode = instructor.Mode.JSON if structured_mode == "json" else instructor.Mode.TOOLS
-        if reasoning_effort == "low":
-            # Chat Completions reasoning requires JSON Schema instead of tool calls.
-            mode = instructor.Mode.JSON_SCHEMA
-        self._client = instructor.from_provider(
-            f"openai/{model}",
-            mode=mode,
-            async_client=True,
-            api_key=api_key,
-            base_url=base_url,
-            timeout=timeout_seconds,
-            max_retries=0,
-            **client_kwargs,
-        )
+        self._client = None
+        if reasoning_effort != "low":
+            self._client = instructor.from_provider(
+                f"openai/{model}",
+                mode=instructor.Mode.JSON if structured_mode == "json" else instructor.Mode.TOOLS,
+                async_client=True,
+                api_key=api_key,
+                base_url=base_url,
+                timeout=timeout_seconds,
+                max_retries=0,
+                **client_kwargs,
+            )
         # Free-form-text client. A bare AsyncOpenAI is needed because
         # the instructor wrapper above cannot do schema-less
         # chat.completions calls (see file docstring).
@@ -363,13 +356,24 @@ class OpenAIInstructorLLMProvider:
                 attempts = 2
             for attempt in range(attempts):
                 try:
-                    response, completion = await self._client.create_with_completion(
-                        model=self._model,
-                        response_model=schema,
-                        max_retries=instructor_retries,
-                        messages=messages,
-                        **request_kwargs,
-                    )
+                    if self._client is None:
+                        completion = await self._raw_client.chat.completions.parse(
+                            model=self._model,
+                            response_format=schema,
+                            messages=messages,
+                            **request_kwargs,
+                        )
+                        response = completion.choices[0].message.parsed
+                        if response is None:
+                            raise ValueError("OpenAI did not return a parsed structured response.")
+                    else:
+                        response, completion = await self._client.create_with_completion(
+                            model=self._model,
+                            response_model=schema,
+                            max_retries=instructor_retries,
+                            messages=messages,
+                            **request_kwargs,
+                        )
                     break
                 except Exception as exc:
                     if pending := deferred_from_error(exc):
