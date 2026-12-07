@@ -579,6 +579,14 @@ async def test_heuristic_classifies_compact_relevance_schema() -> None:
     )
 
 
+def test_ontology_term_accepts_null_rejection_reason() -> None:
+    from job_ftch.application.ontology_compiler import LLMCompiledTerm
+
+    term = LLMCompiledTerm.model_validate({"canonical": "Data Scientist", "reject_reason": None})
+    assert term.canonical == "Data Scientist"
+    assert term.reject_reason == ""
+
+
 def test_openai_provider_uses_reasoning_model_token_limit_param() -> None:
     from job_ftch.infrastructure.llm.openai_provider import _completion_token_limit_kwargs
 

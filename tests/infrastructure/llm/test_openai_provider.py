@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import sys
 import types
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from job_ftch.application.llm_quota import LLMQuotaExhaustedError
+
+if TYPE_CHECKING:
+    from job_ftch.config import LLMReasoningEffort
 
 # ---------------------------------------------------------------------------
 # Stubs: we don't want to actually hit OpenAI / instructor. The
@@ -55,7 +58,12 @@ class _QuotaError(RuntimeError):
     body = {"code": "insufficient_quota"}
 
 
-def _build_provider(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, MagicMock, MagicMock]:
+def _build_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    model: str = "gpt-4.1-mini",
+    reasoning_effort: LLMReasoningEffort | None = None,
+) -> tuple[Any, MagicMock, MagicMock]:
     """Instantiate OpenAIInstructorLLMProvider with mocked deps.
 
     Returns ``(provider, instructor_client, raw_client)`` so the
@@ -84,19 +92,46 @@ def _build_provider(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, MagicMock, Ma
     # whose ``chat.completions.create`` is an AsyncMock.
     raw_client = MagicMock()
     completion = MagicMock()
-    completion.choices = [MagicMock(message=MagicMock(content="hello world"))]
+    completion.choices = [MagicMock(message=MagicMock(content="hello world", parsed={"ok": True}))]
     completion.usage = usage
     raw_client.chat.completions.create = AsyncMock(return_value=completion)
+    raw_client.chat.completions.parse = AsyncMock(return_value=completion)
     openai_provider.AsyncOpenAI = MagicMock(return_value=raw_client)  # type: ignore[assignment]
 
     provider = openai_provider.OpenAIInstructorLLMProvider(
         api_key="sk-test",  # pragma: allowlist secret
-        model="gpt-4.1-mini",
+        model=model,
         base_url=None,
         timeout_seconds=30.0,
         max_retries=1,
+        reasoning_effort=reasoning_effort,
     )
     return provider, instructor_client, raw_client
+
+
+@pytest.mark.anyio
+async def test_luna_low_uses_json_schema_and_compatible_request_parameters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, structured, raw = _build_provider(
+        monkeypatch, model="gpt-6-luna", reasoning_effort="low"
+    )
+    assert await provider.extract("Vacancy text", dict) == {"ok": True}
+    structured.create_with_completion.assert_not_called()
+    schema_call = raw.chat.completions.parse.call_args
+    assert schema_call.kwargs["response_format"] is dict
+    await provider.generate_text("system", "user")
+    assert (await provider.preflight()).available
+    calls = [
+        schema_call,
+        *raw.chat.completions.create.call_args_list,
+    ]
+    for call in calls:
+        assert call.kwargs["model"] == "gpt-6-luna"
+        assert call.kwargs["reasoning_effort"] == "low"
+        assert call.kwargs["max_completion_tokens"] > 0
+        assert "temperature" not in call.kwargs
+        assert "max_tokens" not in call.kwargs
 
 
 # ---------------------------------------------------------------------------
