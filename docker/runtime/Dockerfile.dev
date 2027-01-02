@@ -29,7 +29,7 @@ RUN patchright install-deps firefox
 # Pin the browser asset so image builds do not depend on unauthenticated GitHub
 # release-list API quota (the CLI's fetch command syncs that API first).
 RUN for attempt in 1 2 3 4; do \
-      python -c "from camoufox.__main__ import CamoufoxUpdate; from camoufox.pkgman import AvailableVersion, RepoConfig, Version; version = AvailableVersion(version=Version(version='152.0.4', build='beta.28'), url='https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.28/camoufox-152.0.4-beta.28-lin.x86_64.zip', is_prerelease=False, sha256='924f3109ccd6d47cd6a0384d67a345fadf975d48b6319f8dbbd5954c588982bd'); CamoufoxUpdate(repo_config=RepoConfig.get_default(), selected_version=version).update()" && break; \
+      python -c "from camoucat.pkgman import CamoucatFetcher, AvailableVersion, RepoConfig, Version; version = AvailableVersion(version=Version(version='159.0', build='beta.54'), url='https://github.com/daijro/camoucat/releases/download/v159.0-beta.54/camoucat-159.0-beta.54-lin.x86_64.zip', is_prerelease=False, sha256='120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336'); CamoucatFetcher(repo_config=RepoConfig.get_default(), selected_version=version).install()" && break; \
       [ "$attempt" -lt 4 ] || exit 1; \
       sleep 15; \
     done

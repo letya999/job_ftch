@@ -27,7 +27,7 @@ dev = [
 ]
 patchright = ["patchright==1.61.2"]
 nodriver = ["nodriver==0.50.3"]
-camoufox = ["camoufox==0.5.4"]
+camoufox = ["camoufox==0.5.11"]
 
 [project.scripts]
 paritylab = "paritylab.cli:main"
