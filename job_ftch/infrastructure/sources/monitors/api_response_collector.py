@@ -144,7 +144,10 @@ class BoundedResponseCollector:
 
     async def drain(self) -> None:
         while self._tasks:
-            await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+            tasks = tuple(self._tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            # Already-completed tasks can return before their discard callbacks run.
+            self._tasks.difference_update(tasks)
 
     async def cancel(self) -> None:
         tasks = tuple(self._tasks)

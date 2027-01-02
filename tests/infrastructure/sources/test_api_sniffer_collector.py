@@ -64,6 +64,17 @@ async def test_collector_bounds_response_count_and_owns_tasks() -> None:
 
 
 @pytest.mark.asyncio
+async def test_drain_before_done_callbacks_run() -> None:
+    collector = _collector()
+    collector.schedule(_Response({"id": 1}))
+    await asyncio.sleep(0)
+    assert collector._tasks and all(task.done() for task in collector._tasks)
+    await collector.drain()
+    assert not collector._tasks
+    assert len(collector.payloads) == 1
+
+
+@pytest.mark.asyncio
 async def test_completed_responses_still_consume_total_capture_count() -> None:
     collector = _collector(max_responses=2)
     for index in range(3):
